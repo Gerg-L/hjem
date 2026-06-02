@@ -67,7 +67,7 @@ in
 
         environment = {
           systemPackages = [
-            (pkgs.callPackage ../cli/package.nix {})
+            (pkgs.callPackage ../../cli/package.nix {})
           ];
 
           etc = {
