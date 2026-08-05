@@ -242,4 +242,72 @@ in rec {
     if isList env
     then concatMapStringsSep ":" toString env
     else toString env;
+
+  hjemConfig = {
+    specialArgs ? {},
+    modules,
+  }: let
+    inherit (pkgs) lib;
+    evaled = lib.evalModules {
+      class = "hjem";
+      specialArgs =
+        specialArgs
+        // {
+          modulesPath = toString ./modules;
+          hjem-lib = import ./lib.nix {inherit lib pkgs;};
+          # TODO, make these error on read
+          #osOptions
+          #osConfig
+          #utils
+        };
+      modules =
+        [
+          ./modules/common/user.nix
+          {
+            enabled = lib.mkForce true;
+          }
+        ]
+        ++ modules;
+    };
+
+    failedAssertions = map (x: x.message) (builtins.filter (x: !x.assertion) evaled.config.assertions);
+    baseSystemAssertWarn =
+      if failedAssertions != []
+      then throw "\nFailed assertions:\n${lib.concatMapStrings (x: "- ${x}") failedAssertions}"
+      else lib.showWarnings evaled.config.warnings;
+
+    config =
+      baseSystemAssertWarn evaled.config;
+  in
+    config
+    // {
+      manifest = pkgs.writeTextFile {
+        name = "manifest.json";
+        destination = "/manifest.json";
+        text = toJSON {
+          version = 3;
+          files =
+            builtins.concatMap (
+              lib.flip lib.pipe [
+                builtins.attrValues
+                (builtins.filter (x: x.enable))
+                (map fileToJson)
+              ]
+            ) [
+              config.files
+              config.xdg.cache.files
+              config.xdg.config.files
+              config.xdg.data.files
+              config.xdg.state.files
+            ];
+        };
+        checkPhase = ''
+          set -e
+          CUE_CACHE_DIR=$(pwd)/.cache
+          CUE_CONFIG_DIR=$(pwd)/.config
+
+          ${lib.getExe pkgs.cue} vet -c ${../../manifest/v3.cue} $target
+        '';
+      };
+    };
 }
